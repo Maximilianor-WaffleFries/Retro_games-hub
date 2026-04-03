@@ -1,8 +1,10 @@
 "use client";
 
-import { useState } from "react";
-import { Search, User, Gamepad2 } from "lucide-react";
+import { useState, useEffect } from "react";
+import { Search, User, Gamepad2, LogOut } from "lucide-react";
 import Link from "next/link";
+import { supabase } from "@/lib/supabase";
+import type { User as SupabaseUser } from "@supabase/supabase-js";
 
 // Game data array with names, emojis for icons, and unique background colors
 // The 'link' property specifies where the game card should navigate (if any)
@@ -12,6 +14,29 @@ const games = [
 
 export default function Home() {
   const [searchQuery, setSearchQuery] = useState("");
+  const [user, setUser] = useState<SupabaseUser | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const checkUser = async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      setUser(session?.user ?? null);
+      setLoading(false);
+    };
+    checkUser();
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user ?? null);
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  const handleSignOut = async () => {
+    await supabase.auth.signOut();
+    setUser(null);
+  };
+
 
   // Filter games based on search query
   const filteredGames = games.filter((game) =>
@@ -46,14 +71,44 @@ export default function Home() {
               </div>
             </div>
 
-            {/* User Profile Icon */}
+            {/* User Profile / Sign In */}
             <div className="flex-shrink-0">
-              <button
-                className="flex items-center justify-center h-10 w-10 rounded-full bg-slate-700 hover:bg-slate-600 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500"
-                aria-label="User profile"
-              >
-                <User className="h-5 w-5 text-slate-300" />
-              </button>
+              {!loading && (
+                user ? (
+                  <div className="flex items-center gap-3">
+                    <Link
+                      href="/profile"
+                      className="flex items-center gap-2 text-white hover:opacity-80 transition-opacity"
+                    >
+                      {user.user_metadata?.avatar_url ? (
+                        <img src={user.user_metadata.avatar_url} alt="Avatar" className="h-8 w-8 rounded-full" />
+                      ) : (
+                        <div className="h-8 w-8 rounded-full bg-blue-600 flex items-center justify-center">
+                          <User className="h-4 w-4 text-white" />
+                        </div>
+                      )}
+                      <span className="text-sm font-medium hidden sm:block">
+                        {user.user_metadata?.name || user.email?.split('@')[0] || 'User'}
+                      </span>
+                    </Link>
+                    <button
+                      onClick={handleSignOut}
+                      className="flex items-center justify-center h-10 w-10 rounded-full bg-slate-700 hover:bg-red-600 transition-colors focus:outline-none focus:ring-2 focus:ring-red-500"
+                      aria-label="Sign out"
+                      title="Sign out"
+                    >
+                      <LogOut className="h-5 w-5 text-slate-300" />
+                    </button>
+                  </div>
+                ) : (
+                  <Link
+                    href="/login"
+                    className="flex items-center justify-center h-10 px-4 rounded-full bg-blue-600 hover:bg-blue-700 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 text-white font-medium"
+                  >
+                    Sign In
+                  </Link>
+                )
+              )}
             </div>
           </div>
         </div>

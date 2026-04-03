@@ -1,8 +1,10 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { ArrowLeft, RefreshCw, Trophy } from "lucide-react";
+import { ArrowLeft, RefreshCw, Trophy, User } from "lucide-react";
 import Link from "next/link";
+import { supabase } from "@/lib/supabase";
+import type { User as SupabaseUser } from "@supabase/supabase-js";
 
 // Game constants
 const GRID_SIZE = 20;
@@ -29,10 +31,14 @@ export default function SnakeGame() {
   const [highScore, setHighScore] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [gameStarted, setGameStarted] = useState(false);
+  const [user, setUser] = useState<SupabaseUser | null>(null);
+  const [userHighScore, setUserHighScore] = useState(0);
+  const [savingScore, setSavingScore] = useState(false);
 
   // Refs for game loop
   const gameLoopRef = useRef<NodeJS.Timeout | null>(null);
   const directionRef = useRef<Direction>("RIGHT");
+  const scoreSavedRef = useRef(false);
 
   // Generate random food position
   const generateFood = useCallback((currentSnake: Position[]): Position => {
@@ -46,6 +52,55 @@ export default function SnakeGame() {
     return newFood;
   }, []);
 
+  // Load user and high score
+  useEffect(() => {
+    const loadUserAndScore = async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      setUser(session?.user ?? null);
+
+      if (session?.user) {
+        // Fetch user's high score from profiles
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('high_score')
+          .eq('id', session.user.id)
+          .single();
+
+        if (profile) {
+          setUserHighScore(profile.high_score || 0);
+        }
+      }
+    };
+
+    loadUserAndScore();
+  }, []);
+
+  // Save score to Supabase
+  const saveScoreToSupabase = useCallback(async (finalScore: number) => {
+    if (!user || scoreSavedRef.current) return;
+
+    setSavingScore(true);
+    scoreSavedRef.current = true;
+
+    // Check if this is a new high score
+    if (finalScore > userHighScore) {
+      const { error } = await supabase
+        .from('profiles')
+        .upsert({
+          id: user.id,
+          high_score: finalScore,
+          updated_at: new Date().toISOString()
+        });
+
+      if (!error) {
+        setUserHighScore(finalScore);
+        setHighScore(finalScore);
+      }
+    }
+
+    setSavingScore(false);
+  }, [user, userHighScore]);
+
   // Reset game
   const resetGame = useCallback(() => {
     const initialSnake = [{ x: 10, y: 10 }];
@@ -57,6 +112,7 @@ export default function SnakeGame() {
     setScore(0);
     setIsPaused(false);
     setGameStarted(true);
+    scoreSavedRef.current = false;
   }, [generateFood]);
 
   // Handle keyboard input
@@ -158,14 +214,24 @@ export default function SnakeGame() {
           head.y >= GRID_SIZE
         ) {
           setGameOver(true);
-          setHighScore((prev) => Math.max(prev, score));
+          const newHighScore = Math.max(score, userHighScore);
+          setHighScore(newHighScore);
+          // Save to Supabase if user is logged in
+          if (user && score > userHighScore) {
+            saveScoreToSupabase(score);
+          }
           return prevSnake;
         }
 
         // Check self collision
         if (prevSnake.some((segment) => segment.x === head.x && segment.y === head.y)) {
           setGameOver(true);
-          setHighScore((prev) => Math.max(prev, score));
+          const newHighScore = Math.max(score, userHighScore);
+          setHighScore(newHighScore);
+          // Save to Supabase if user is logged in
+          if (user && score > userHighScore) {
+            saveScoreToSupabase(score);
+          }
           return prevSnake;
         }
 
@@ -289,9 +355,19 @@ export default function SnakeGame() {
         {gameOver && (
           <div className="absolute inset-0 bg-slate-900/80 flex flex-col items-center justify-center rounded-lg">
             <h2 className="text-3xl font-bold text-red-400 mb-2">Game Over!</h2>
-            <p className="text-xl text-white mb-4">Final Score: {score}</p>
-            {score === highScore && score > 0 && (
+            <p className="text-xl text-white mb-2">Final Score: {score}</p>
+            {score >= userHighScore && score > 0 && (
               <p className="text-yellow-400 mb-4 font-semibold">🏆 New High Score!</p>
+            )}
+            {user ? (
+              <p className="text-slate-300 mb-4 text-sm">
+                {savingScore ? 'Saving score...' : `Your best: ${userHighScore}`}
+              </p>
+            ) : (
+              <div className="flex items-center gap-2 text-slate-300 mb-4 text-sm">
+                <User className="h-4 w-4" />
+                <span>Sign in to save your high score</span>
+              </div>
             )}
             <button
               onClick={resetGame}
